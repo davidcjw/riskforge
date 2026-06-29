@@ -1,0 +1,17 @@
+# Tooling config only — runtime/dev dependencies live in requirements*.txt so the
+# Docker build stays a simple `pip install -r`.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# B008: FastAPI's Depends()-in-defaults pattern; not used heavily but avoids noise.
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+filterwarnings = ["ignore::DeprecationWarning"]

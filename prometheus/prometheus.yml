@@ -1,0 +1,15 @@
+# Scrapes both processes: the API exposes request/started metrics, the worker
+# exposes the LLM + workflow-active metrics (recorded where the work happens).
+global:
+  scrape_interval: 10s
+
+scrape_configs:
+  - job_name: riskforge-api
+    static_configs:
+      - targets: ["api:8000"]
+    metrics_path: /metrics
+
+  - job_name: riskforge-worker
+    static_configs:
+      - targets: ["worker:9001"]
+    metrics_path: /metrics

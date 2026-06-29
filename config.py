@@ -1,0 +1,87 @@
+"""Centralised configuration for RiskForge.
+
+All knobs are read from the environment exactly once at process start (Pydantic
+``BaseSettings``) so that nothing in the codebase reaches for ``os.environ``
+directly and no secret is ever hard-coded.
+
+This module is imported by the **process boundaries** (API gateway, Temporal
+worker, activities) — never by Workflow code, which must stay deterministic and
+side-effect free. Reading the environment is a side effect, so the Workflow
+sandbox is deliberately kept away from it.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The single Temporal task queue every Workflow and Worker rendezvous on. Kept
+# here (a plain constant, no I/O) so Workflow code can import it without pulling
+# in the rest of the settings machinery.
+TASK_QUEUE = "riskforge-task-queue"
+
+# Model routing. Reasoning-heavy work (task decomposition, final risk synthesis)
+# goes to Sonnet; fast/cheap work (market summarisation, sentiment tagging) goes
+# to Haiku. These are the exact, current model IDs — do not append date suffixes.
+MODEL_REASONING = "claude-sonnet-4-6"
+MODEL_FAST = "claude-haiku-4-5-20251001"
+
+# DynamoDB table names (episodic memory + dead-letter queue).
+REPORTS_TABLE = "riskforge-reports"
+DLQ_TABLE = "riskforge-dlq"
+
+
+class Settings(BaseSettings):
+    """Process-wide settings, populated from the environment / ``.env``."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    # --- Anthropic ---------------------------------------------------------
+    anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
+
+    # --- Temporal ----------------------------------------------------------
+    temporal_host: str = Field(default="localhost:7233", alias="TEMPORAL_HOST")
+    temporal_namespace: str = Field(default="default", alias="TEMPORAL_NAMESPACE")
+
+    # --- Redis (working memory) -------------------------------------------
+    redis_url: str = Field(default="redis://localhost:6379", alias="REDIS_URL")
+
+    # --- DynamoDB via LocalStack (episodic memory) ------------------------
+    dynamodb_endpoint: str = Field(
+        default="http://localhost:4566", alias="DYNAMODB_ENDPOINT"
+    )
+    aws_access_key_id: str = Field(default="test", alias="AWS_ACCESS_KEY_ID")
+    aws_secret_access_key: str = Field(default="test", alias="AWS_SECRET_ACCESS_KEY")
+    aws_default_region: str = Field(default="us-east-1", alias="AWS_DEFAULT_REGION")
+
+    # --- Runtime -----------------------------------------------------------
+    environment: str = Field(default="development", alias="ENVIRONMENT")
+    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    # Port the Worker exposes its Prometheus metrics on (the API serves its own
+    # on ``/metrics``; metrics are recorded in whichever process does the work).
+    worker_metrics_port: int = Field(default=9001, alias="WORKER_METRICS_PORT")
+
+    @property
+    def llm_enabled(self) -> bool:
+        """Whether real Anthropic calls are possible.
+
+        When no key is configured the LLM activities short-circuit to the
+        degraded path (confidence=0) instead of failing — this is the graceful
+        degradation contract, and it lets the durability demo run without a key.
+        """
+        return bool(self.anthropic_api_key)
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.lower() in {"production", "prod"}
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings singleton."""
+    return Settings()
