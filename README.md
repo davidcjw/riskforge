@@ -32,6 +32,10 @@ demo](#crash-recovery-demo) proves it.
 
 ## Architecture
 
+> **Interactive diagram:** [open / edit in Excalidraw](https://excalidraw.com/#json=xGQFVSxNIdIXgar_tlnvx,z1CECHxH2iUSPJewCE63Eg)
+> — layered view of the API, Temporal orchestration (parent + child-workflow
+> fan-out), the activities I/O boundary, the memory layer, and observability.
+
 ```
                           ┌─────────────────────────────────────────────┐
   POST /analysis  ──────► │  FastAPI gateway (api/)                      │
