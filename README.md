@@ -14,6 +14,15 @@ re-charged, no state is lost. That durability is the reason this is built on
 Temporal rather than a queue + a database, and the [crash-recovery
 demo](#crash-recovery-demo) proves it.
 
+![RiskForge risk console — single-page dashboard served at localhost:8000](docs/console.png)
+
+*The web console (`GET /` on the API): submit a position, watch the agent
+pipeline (supervisor → market + sentiment → scorer) light up live, then read the
+durable `RiskReport` — score gauge, risk level, factors, and recommendation.
+Shown here in graceful-degradation mode; with an `ANTHROPIC_API_KEY` or the
+`claude_cli` provider the gauge fills with a real model-scored result instead of
+the heuristic banner.*
+
 ---
 
 ## What this demonstrates
