@@ -1,5 +1,7 @@
 # RiskForge
 
+[![CI](https://github.com/davidcjw/riskforge/actions/workflows/ci.yml/badge.svg)](https://github.com/davidcjw/riskforge/actions/workflows/ci.yml)
+
 A production-grade, **durable** multi-agent portfolio-risk monitoring system. You
 submit a position (`ticker + size + currency`); an autonomous crew of Claude
 agents — orchestrated by **Temporal** — fans out to analyse market data, news
