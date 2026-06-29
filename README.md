@@ -333,8 +333,18 @@ where the work happens, the API for request counts) and Prometheus scrapes both:
 |---|---|---|
 | `riskforge_analysis_total` | counter | `status` (started/completed/failed/degraded) |
 | `riskforge_llm_call_duration_seconds` | histogram | `model`, `agent` |
+| `riskforge_llm_tokens_total` | counter | `model`, `agent`, `type` (input/output/cache_read/cache_creation) |
+| `riskforge_llm_cost_usd_total` | counter | `model`, `agent` |
 | `riskforge_llm_errors_total` | counter | `model`, `error_type` |
 | `riskforge_workflow_active` | gauge | — |
+
+Token usage + standard-rate cost are recorded from each response's `usage` for
+both providers — so per-run, per-agent spend is live in Prometheus, not estimated.
+`riskforge_llm_cost_usd_total` is input+output at standard rates: real API credits
+in `anthropic` mode; an API-equivalent figure in `claude_cli` mode (where the
+large cached Claude Code context shows up under `cache_*` tokens but costs $0 in
+credits). Example PromQL — cost per completed analysis:
+`sum(rate(riskforge_llm_cost_usd_total[1h])) / sum(rate(riskforge_analysis_total{status="completed"}[1h]))`
 
 ```bash
 curl -s localhost:8000/metrics | grep riskforge   # API process

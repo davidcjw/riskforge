@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 
 import pytest
+from prometheus_client import REGISTRY
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
@@ -19,9 +20,12 @@ from activities import llm_activities, llm_client
 from activities.llm_client import (
     _FAILURE_THRESHOLD,
     ClaudeCliError,
+    LlmUsage,
     _Breaker,
     complete_json,
+    cost_usd,
     extract_cli_text,
+    usage_from_cli,
 )
 from api.models import MarketData, PortfolioPosition
 
@@ -134,7 +138,32 @@ def test_extract_cli_text_non_json_raises():
         extract_cli_text("not json at all")
 
 
-async def test_complete_json_routes_to_cli(monkeypatch):
+def test_usage_from_cli_reads_token_fields():
+    data = {
+        "usage": {
+            "input_tokens": 12,
+            "output_tokens": 34,
+            "cache_read_input_tokens": 100,
+            "cache_creation_input_tokens": 200,
+        }
+    }
+    u = usage_from_cli(data)
+    assert (u.input_tokens, u.output_tokens, u.cache_read, u.cache_creation) == (
+        12,
+        34,
+        100,
+        200,
+    )
+
+
+def test_cost_usd_excludes_cache_and_uses_pricing():
+    # Sonnet 4.6: $3/1M in, $15/1M out. Cache tokens must not affect cost.
+    u = LlmUsage(input_tokens=1_000_000, output_tokens=1_000_000, cache_read=9_999)
+    assert cost_usd("claude-sonnet-4-6", u) == pytest.approx(18.0)
+    assert cost_usd("unknown-model", u) == 0.0
+
+
+async def test_complete_json_routes_to_cli_and_records_usage(monkeypatch):
     llm_client._breaker.record_success()  # ensure the shared breaker is closed
 
     class S:
@@ -144,10 +173,23 @@ async def test_complete_json_routes_to_cli(monkeypatch):
     monkeypatch.setattr(llm_client, "get_settings", lambda: S())
 
     async def fake_cli(model, system, user):
-        return '{"ok": true}'
+        return '{"ok": true}', LlmUsage(input_tokens=10, output_tokens=20)
 
     monkeypatch.setattr(llm_client, "_complete_cli", fake_cli)
+
+    before = (
+        REGISTRY.get_sample_value(
+            "riskforge_llm_tokens_total",
+            {"model": "claude-haiku-4-5-20251001", "agent": "ttest", "type": "input"},
+        )
+        or 0.0
+    )
     out = await complete_json(
-        model="claude-sonnet-4-6", system="s", user="u", agent="scorer"
+        model="claude-haiku-4-5-20251001", system="s", user="u", agent="ttest"
+    )
+    after = REGISTRY.get_sample_value(
+        "riskforge_llm_tokens_total",
+        {"model": "claude-haiku-4-5-20251001", "agent": "ttest", "type": "input"},
     )
     assert out == '{"ok": true}'
+    assert after - before == 10.0

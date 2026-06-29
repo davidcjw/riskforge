@@ -35,6 +35,24 @@ llm_errors_total = Counter(
     ["model", "error_type"],
 )
 
+# Token usage by model, agent, and token type (input | output | cache_read |
+# cache_creation). For the claude_cli provider these include Claude Code context
+# tokens (mostly cached), so look at input/output to size the analysis itself.
+llm_tokens_total = Counter(
+    "riskforge_llm_tokens_total",
+    "LLM tokens consumed",
+    ["model", "agent", "type"],
+)
+
+# Standard-rate cost (USD) from input+output tokens. Real API credits in
+# "anthropic" mode; an API-equivalent estimate in "claude_cli" mode (which spends
+# subscription usage, not credits).
+llm_cost_usd_total = Counter(
+    "riskforge_llm_cost_usd_total",
+    "LLM standard-rate cost in USD (input+output)",
+    ["model", "agent"],
+)
+
 # Currently-running RiskWorkflow executions on this worker.
 workflow_active = Gauge(
     "riskforge_workflow_active",

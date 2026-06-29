@@ -22,9 +22,14 @@ from time import perf_counter
 
 import anthropic
 
-from config import MODEL_FAST, MODEL_REASONING, get_settings
+from config import MODEL_FAST, MODEL_PRICING, MODEL_REASONING, get_settings
 from observability.logging import get_logger
-from observability.metrics import llm_call_duration_seconds, llm_errors_total
+from observability.metrics import (
+    llm_call_duration_seconds,
+    llm_cost_usd_total,
+    llm_errors_total,
+    llm_tokens_total,
+)
 
 log = get_logger("riskforge.llm")
 
@@ -106,16 +111,25 @@ def _classify(exc: Exception) -> str:
     return "unknown"
 
 
-def extract_cli_text(stdout: str) -> str:
-    """Pull the model's text out of `claude -p --output-format json` stdout.
+@dataclass
+class LlmUsage:
+    """Token usage for one LLM call, normalised across providers."""
 
-    Pure + testable. Raises ``ClaudeCliError`` if the CLI signalled an error or
-    produced no result, so the caller can retry / degrade.
-    """
-    try:
-        data = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        raise ClaudeCliError(f"non-JSON CLI output: {stdout[:200]}") from exc
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read: int = 0
+    cache_creation: int = 0
+
+    def by_type(self) -> dict[str, int]:
+        return {
+            "input": self.input_tokens,
+            "output": self.output_tokens,
+            "cache_read": self.cache_read,
+            "cache_creation": self.cache_creation,
+        }
+
+
+def _cli_text_from_data(data: dict) -> str:
     if data.get("is_error") or data.get("subtype") != "success":
         raise ClaudeCliError(f"CLI error result: {data.get('subtype')}")
     result = data.get("result")
@@ -124,8 +138,52 @@ def extract_cli_text(stdout: str) -> str:
     return result
 
 
-async def _complete_api(model: str, system: str, user: str) -> str:
-    """One Anthropic API call → concatenated text (tolerates thinking blocks)."""
+def extract_cli_text(stdout: str) -> str:
+    """Pull the model's text out of `claude -p --output-format json` stdout.
+
+    Pure + testable. Raises ``ClaudeCliError`` on a non-JSON, error, or empty
+    result so the caller can retry / degrade.
+    """
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise ClaudeCliError(f"non-JSON CLI output: {stdout[:200]}") from exc
+    return _cli_text_from_data(data)
+
+
+def usage_from_cli(data: dict) -> LlmUsage:
+    """Pure: read token usage out of the `claude -p` JSON envelope."""
+    u = data.get("usage") or {}
+    return LlmUsage(
+        input_tokens=int(u.get("input_tokens", 0) or 0),
+        output_tokens=int(u.get("output_tokens", 0) or 0),
+        cache_read=int(u.get("cache_read_input_tokens", 0) or 0),
+        cache_creation=int(u.get("cache_creation_input_tokens", 0) or 0),
+    )
+
+
+def cost_usd(model: str, usage: LlmUsage) -> float:
+    """Pure: standard-rate cost from input+output tokens (cache excluded)."""
+    rates = MODEL_PRICING.get(model)
+    if not rates:
+        return 0.0
+    in_rate, out_rate = rates
+    return usage.input_tokens / 1e6 * in_rate + usage.output_tokens / 1e6 * out_rate
+
+
+def _record_usage(model: str, agent: str, usage: LlmUsage) -> None:
+    for token_type, count in usage.by_type().items():
+        if count:
+            llm_tokens_total.labels(
+                model=model, agent=agent, type=token_type
+            ).inc(count)
+    spend = cost_usd(model, usage)
+    if spend:
+        llm_cost_usd_total.labels(model=model, agent=agent).inc(spend)
+
+
+async def _complete_api(model: str, system: str, user: str) -> tuple[str, LlmUsage]:
+    """One Anthropic API call → (text, usage). Tolerates thinking blocks."""
     client = _get_client()
     msg = await client.messages.create(
         model=model,
@@ -133,11 +191,19 @@ async def _complete_api(model: str, system: str, user: str) -> str:
         system=system,
         messages=[{"role": "user", "content": user}],
     )
-    return "".join(block.text for block in msg.content if block.type == "text")
+    text = "".join(block.text for block in msg.content if block.type == "text")
+    u = msg.usage
+    usage = LlmUsage(
+        input_tokens=getattr(u, "input_tokens", 0) or 0,
+        output_tokens=getattr(u, "output_tokens", 0) or 0,
+        cache_read=getattr(u, "cache_read_input_tokens", 0) or 0,
+        cache_creation=getattr(u, "cache_creation_input_tokens", 0) or 0,
+    )
+    return text, usage
 
 
-async def _complete_cli(model: str, system: str, user: str) -> str:
-    """One `claude -p` headless call → the model's text result.
+async def _complete_cli(model: str, system: str, user: str) -> tuple[str, LlmUsage]:
+    """One `claude -p` headless call → (text, usage).
 
     Billed against the user's Claude subscription rather than API credits. The
     worker must run where the `claude` CLI and its auth are available.
@@ -161,7 +227,11 @@ async def _complete_cli(model: str, system: str, user: str) -> str:
         raise ClaudeCliError(
             f"claude -p exited {proc.returncode}: {err.decode()[:300]}"
         )
-    return extract_cli_text(out.decode())
+    try:
+        data = json.loads(out.decode())
+    except json.JSONDecodeError as exc:
+        raise ClaudeCliError(f"non-JSON CLI output: {out.decode()[:200]}") from exc
+    return _cli_text_from_data(data), usage_from_cli(data)
 
 
 async def complete_json(
@@ -170,8 +240,9 @@ async def complete_json(
     """Make one LLM call via the configured provider and return its text.
 
     Routes to the Anthropic API or the `claude -p` CLI based on
-    ``settings.llm_provider``. Either way: records latency + errors, drives the
-    circuit breaker, and raises on failure so the activity can retry / degrade.
+    ``settings.llm_provider``. Either way: records latency, token usage, cost, and
+    errors, drives the circuit breaker, and raises on failure so the activity can
+    retry / degrade.
     """
     if not _breaker.allow():
         llm_errors_total.labels(model=model, error_type="circuit_open").inc()
@@ -181,9 +252,10 @@ async def complete_json(
     start = perf_counter()
     try:
         if provider == "claude_cli":
-            text = await _complete_cli(model, system, user)
+            text, usage = await _complete_cli(model, system, user)
         else:
-            text = await _complete_api(model, system, user)
+            text, usage = await _complete_api(model, system, user)
+        _record_usage(model, agent, usage)
         _breaker.record_success()
         return text
     except Exception as exc:  # noqa: BLE001 — re-raised after classification

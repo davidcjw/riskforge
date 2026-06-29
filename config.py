@@ -28,6 +28,15 @@ TASK_QUEUE = "riskforge-task-queue"
 MODEL_REASONING = "claude-sonnet-4-6"
 MODEL_FAST = "claude-haiku-4-5-20251001"
 
+# Standard per-1M-token pricing (USD): (input_rate, output_rate). Used to turn
+# token usage into a cost metric. Cache tokens are excluded — the API path does
+# not enable prompt caching, and for the claude_cli provider the cache is Claude
+# Code context overhead billed to your subscription, not API credits.
+MODEL_PRICING: dict[str, tuple[float, float]] = {
+    MODEL_REASONING: (3.0, 15.0),
+    MODEL_FAST: (1.0, 5.0),
+}
+
 # DynamoDB table names (episodic memory + dead-letter queue).
 REPORTS_TABLE = "riskforge-reports"
 DLQ_TABLE = "riskforge-dlq"
