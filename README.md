@@ -243,6 +243,33 @@ python -m worker.main &                                   # terminal 1
 uvicorn api.main:app --reload                             # terminal 2
 ```
 
+### LLM provider: API credits vs. your Claude subscription
+
+`LLM_PROVIDER` selects how the LLM activities reach Claude:
+
+- `anthropic` (default) — the metered Anthropic API; needs `ANTHROPIC_API_KEY`.
+  ~1–1.5¢ per analysis (2 Sonnet + 2 Haiku calls; see cost note below).
+- `claude_cli` — shell out to the local **`claude -p`** headless CLI, billed
+  against your **Claude subscription instead of API credits** ($0 metered). The
+  worker must run where the `claude` CLI + its auth live — i.e. **on the host,
+  not in the container** — so run infra in Docker and the worker on the host:
+
+  ```bash
+  docker compose up -d temporal postgresql redis localstack   # infra
+  docker compose up -d api                                     # gateway (no LLM calls)
+  # worker on the host, talking to the CLI:
+  LLM_PROVIDER=claude_cli \
+  CLAUDE_CLI_PATH="$(command -v claude || echo ~/.local/bin/claude)" \
+  python -m worker.main
+  ```
+
+  Trade-off: each call loads the full Claude Code context (~30k cached tokens)
+  and takes ~4–8s, so a run is ~30–45s (vs ~3s on the API) and consumes Claude
+  plan usage — but no API credits. Pure text generation, no tools.
+
+With neither a key nor the CLI, the system runs **degraded** (heuristic scores,
+`confidence:0`) — which is all the crash-recovery demo needs.
+
 ---
 
 ## Crash-recovery demo

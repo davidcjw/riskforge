@@ -7,6 +7,7 @@ the circuit breaker deterministically.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 
@@ -14,8 +15,14 @@ import pytest
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from activities import llm_activities
-from activities.llm_client import _FAILURE_THRESHOLD, _Breaker
+from activities import llm_activities, llm_client
+from activities.llm_client import (
+    _FAILURE_THRESHOLD,
+    ClaudeCliError,
+    _Breaker,
+    complete_json,
+    extract_cli_text,
+)
 from api.models import MarketData, PortfolioPosition
 
 
@@ -101,3 +108,46 @@ def test_circuit_breaker_resets_on_success():
     b.record_success()
     assert b.consecutive_failures == 0
     assert b.opened_at is None
+
+
+# -------------------------------------------------------------- claude -p CLI
+def test_extract_cli_text_success_unwraps_fenced_result():
+    out = json.dumps(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": '```json\n{"trend":"uptrend"}\n```',
+        }
+    )
+    assert '"trend":"uptrend"' in extract_cli_text(out)
+
+
+def test_extract_cli_text_error_result_raises():
+    out = json.dumps({"subtype": "error_during_execution", "is_error": True, "result": ""})
+    with pytest.raises(ClaudeCliError):
+        extract_cli_text(out)
+
+
+def test_extract_cli_text_non_json_raises():
+    with pytest.raises(ClaudeCliError):
+        extract_cli_text("not json at all")
+
+
+async def test_complete_json_routes_to_cli(monkeypatch):
+    llm_client._breaker.record_success()  # ensure the shared breaker is closed
+
+    class S:
+        llm_provider = "claude_cli"
+        claude_cli_path = "claude"
+
+    monkeypatch.setattr(llm_client, "get_settings", lambda: S())
+
+    async def fake_cli(model, system, user):
+        return '{"ok": true}'
+
+    monkeypatch.setattr(llm_client, "_complete_cli", fake_cli)
+    out = await complete_json(
+        model="claude-sonnet-4-6", system="s", user="u", agent="scorer"
+    )
+    assert out == '{"ok": true}'

@@ -66,14 +66,25 @@ class Settings(BaseSettings):
     # on ``/metrics``; metrics are recorded in whichever process does the work).
     worker_metrics_port: int = Field(default=9001, alias="WORKER_METRICS_PORT")
 
+    # --- LLM provider -----------------------------------------------------
+    # "anthropic" → metered Anthropic API (needs ANTHROPIC_API_KEY).
+    # "claude_cli" → shell out to the local `claude -p` CLI (billed against your
+    #   Claude subscription, no API credits). The worker must run where the
+    #   `claude` CLI + its auth exist (i.e. on the host, not in the container).
+    llm_provider: str = Field(default="anthropic", alias="LLM_PROVIDER")
+    claude_cli_path: str = Field(default="claude", alias="CLAUDE_CLI_PATH")
+
     @property
     def llm_enabled(self) -> bool:
-        """Whether real Anthropic calls are possible.
+        """Whether real LLM calls are possible for the configured provider.
 
-        When no key is configured the LLM activities short-circuit to the
-        degraded path (confidence=0) instead of failing — this is the graceful
-        degradation contract, and it lets the durability demo run without a key.
+        When the provider is unavailable (no API key, or CLI mode off) the LLM
+        activities short-circuit to the degraded path (confidence=0) instead of
+        failing — the graceful-degradation contract that lets the durability demo
+        run with no credentials at all.
         """
+        if self.llm_provider == "claude_cli":
+            return True
         return bool(self.anthropic_api_key)
 
     @property
