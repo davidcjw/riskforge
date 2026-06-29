@@ -1,3 +1,4 @@
+# Lint (ruff) + tests (pytest) on every push to main and every PR.
 name: CI
 
 on:
