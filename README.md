@@ -260,8 +260,12 @@ uvicorn api.main:app --reload                             # terminal 2
   docker compose up -d temporal postgresql redis localstack   # infra
   docker compose up -d api                                     # gateway (no LLM calls)
   # worker on the host, talking to the CLI:
+  # NB: resolve the *binary*, not a shell alias — if you've aliased `claude`
+  # (e.g. `alias claude='claude --permission-mode ...'`), `command -v`/`which`
+  # return the alias text, not a path, and every CLI call fails. `whence -p`
+  # (zsh) / `type -P` (bash) skip aliases and give the real executable.
   LLM_PROVIDER=claude_cli \
-  CLAUDE_CLI_PATH="$(command -v claude || echo ~/.local/bin/claude)" \
+  CLAUDE_CLI_PATH="$(whence -p claude 2>/dev/null || type -P claude 2>/dev/null || echo ~/.local/bin/claude)" \
   python -m worker.main
   ```
 
