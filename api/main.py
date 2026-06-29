@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -58,6 +59,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="RiskForge", version="1.0.0", lifespan=lifespan)
 app.include_router(health.router)
 app.include_router(portfolio.router)
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    """Serve the single-page risk console (same-origin → no CORS)."""
+    return FileResponse(_STATIC_DIR / "index.html")
 
 
 @app.middleware("http")
