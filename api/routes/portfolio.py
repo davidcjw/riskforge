@@ -13,10 +13,11 @@ from __future__ import annotations
 import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.service import RPCError, RPCStatusCode
 
+from api.auth import require_api_key
 from api.models import (
     AnalysisRequest,
     AnalysisStartResponse,
@@ -44,7 +45,12 @@ def _map_status(status: WorkflowExecutionStatus | None) -> str:
     return "failed"
 
 
-@router.post("/analysis", response_model=AnalysisStartResponse, status_code=202)
+@router.post(
+    "/analysis",
+    response_model=AnalysisStartResponse,
+    status_code=202,
+    dependencies=[Depends(require_api_key)],
+)
 async def start_analysis(
     req: AnalysisRequest, request: Request
 ) -> AnalysisStartResponse:
@@ -98,7 +104,11 @@ async def get_analysis(workflow_id: str, request: Request) -> AnalysisStatusResp
     )
 
 
-@router.post("/analysis/{workflow_id}/cancel", response_model=CancelResponse)
+@router.post(
+    "/analysis/{workflow_id}/cancel",
+    response_model=CancelResponse,
+    dependencies=[Depends(require_api_key)],
+)
 async def cancel_analysis(workflow_id: str, request: Request) -> CancelResponse:
     handle = request.app.state.client.get_workflow_handle(workflow_id)
     try:

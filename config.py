@@ -67,6 +67,17 @@ class Settings(BaseSettings):
     aws_secret_access_key: str = Field(default="test", alias="AWS_SECRET_ACCESS_KEY")
     aws_default_region: str = Field(default="us-east-1", alias="AWS_DEFAULT_REGION")
 
+    # --- API auth (shared secret for mutating routes) ----------------------
+    # A shared secret required in the ``x-api-key`` header on every mutating /
+    # trigger route (start / cancel an analysis, and — once merged — sync / run a
+    # portfolio). Read/health routes stay open. Fail-closed: if this is unset the
+    # mutating routes reject every request unless ``allow_unauth`` is set.
+    api_key: str = Field(default="", alias="RISKFORGE_API_KEY")
+    # Escape hatch for local development only: when true and ``api_key`` is unset,
+    # the mutating routes stay open (their pre-auth behaviour). Never set this in
+    # a deployed/public environment.
+    allow_unauth: bool = Field(default=False, alias="RISKFORGE_ALLOW_UNAUTH")
+
     # --- Runtime -----------------------------------------------------------
     environment: str = Field(default="development", alias="ENVIRONMENT")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
