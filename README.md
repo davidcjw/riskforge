@@ -227,13 +227,14 @@ cp .env.example .env       # edit ANTHROPIC_API_KEY; or `export ANTHROPIC_API_KE
 #    the API, and the worker.
 docker compose up --build
 
-# 3. Submit an analysis
+# 3. Submit an analysis (mutating routes require the x-api-key header)
 curl -s -X POST localhost:8000/analysis \
   -H 'content-type: application/json' \
+  -H "x-api-key: $RISKFORGE_API_KEY" \
   -d '{"ticker":"AAPL","size":10000,"currency":"USD","session_id":"demo"}'
 # → {"workflow_id":"risk-AAPL-1a2b3c4d","status":"started"}
 
-# 4. Poll status / progress / result
+# 4. Poll status / progress / result (read routes are open — no key needed)
 curl -s localhost:8000/analysis/risk-AAPL-1a2b3c4d | python -m json.tool
 
 # 5. Watch it in the Temporal UI
@@ -243,6 +244,19 @@ open http://localhost:8080        # parent + child workflows, full history
 Other endpoints: `GET /health`, `GET /ready` (checks Temporal+Redis+DynamoDB, 503
 if any down), `GET /metrics`, `POST /analysis/{id}/cancel`. Prometheus UI:
 `http://localhost:9090`.
+
+### API authentication
+
+Mutating / trigger routes (`POST /analysis`, `POST /analysis/{id}/cancel`) require
+a shared secret in the `x-api-key` header matching `RISKFORGE_API_KEY`; a wrong or
+missing key returns `401`. Read and health routes (`GET /analysis/{id}`,
+`/health`, `/ready`, `/metrics`) stay open.
+
+The mutating routes **fail closed**: if `RISKFORGE_API_KEY` is unset they reject
+every request with `503`. For a local dev loop that predates auth, set
+`RISKFORGE_ALLOW_UNAUTH=1` to keep them open — never do this in a deployed or
+public environment. Set a strong random `RISKFORGE_API_KEY` anywhere the API is
+reachable.
 
 ### Run without Docker (dev loop)
 
