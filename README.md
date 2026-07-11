@@ -406,8 +406,18 @@ pytest                # unit + activity + workflow tests
 ## Configuration
 
 All config is read once from the environment (`config.py`); nothing reaches for
-`os.environ` directly and no secret is hard-coded. Key knobs: `ANTHROPIC_API_KEY`,
-`TEMPORAL_HOST`, `REDIS_URL`, `DYNAMODB_ENDPOINT`, `LOG_LEVEL`, `OTEL_EXPORTER`.
+`os.environ` directly and no secret is hard-coded. **[`.env.example`](.env.example)
+is the canonical list** — it enumerates every variable the code consumes, each with
+a comment and a safe placeholder. Copy it to `.env` (git-ignored) and fill in what
+you need: `cp .env.example .env`. Key knobs: `ANTHROPIC_API_KEY`, `TEMPORAL_HOST`,
+`REDIS_URL`, `DYNAMODB_ENDPOINT`, `LOG_LEVEL`, `OTEL_EXPORTER`.
+
+**Safe defaults.** Every value defaults to the conservative, no-op choice so an
+empty `.env` runs safely: with no `ANTHROPIC_API_KEY` the LLM activities
+short-circuit to the degraded path (`confidence=0`) instead of spending credits,
+and the mutating API routes **fail closed** — they reject every request until you
+set `RISKFORGE_API_KEY`. The `RISKFORGE_ALLOW_UNAUTH` escape hatch defaults off and
+must never be enabled in a deployed/public environment.
 
 **Model routing:** `claude-sonnet-4-6` for supervisor reasoning + final risk
 synthesis; `claude-haiku-4-5-20251001` for market summarisation + sentiment
